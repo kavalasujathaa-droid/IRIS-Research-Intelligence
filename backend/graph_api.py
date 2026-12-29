@@ -35,31 +35,31 @@ def read_graph(
 ):
     try:
         nodes = run_query("""
-            MATCH (e:Entity)
-            WHERE $search = ""
+            MATCH (e:Entity {workspace: $ws})
+            WHERE ($search = ""
                 OR toLower(e.name) CONTAINS $search
                 OR toLower(e.display_name) CONTAINS $search
                 OR EXISTS {
-                    MATCH (e)-[:RELATES_TO]-(n:Entity)
+                    MATCH (e)-[:RELATES_TO {workspace: $ws}]-(n:Entity {workspace: $ws})
                     WHERE toLower(n.name) CONTAINS $search
-                }
-            WITH e ORDER BY e.key LIMIT $limit
-            OPTIONAL MATCH (e)-[:SUPPORTED_BY]->(s:SourceChunk)
-            RETURN e.key AS id,
+                })
+            WITH e ORDER BY e.local_key LIMIT $limit
+            OPTIONAL MATCH (e)-[:SUPPORTED_BY]->(s:SourceChunk {workspace: $ws})
+            RETURN e.local_key AS id,
                    coalesce(e.display_name, e.name) AS label,
                    coalesce(e.display_type, e.type) AS type,
                    e.name AS original_label,
-                   collect(DISTINCT s.id) AS source_ids
+                   collect(DISTINCT s.chunk_id) AS source_ids
         """, {
             "search": search.strip().lower(),
             "limit": limit
         })
 
         edges = run_query("""
-            MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
-            WHERE a.key IN $ids AND b.key IN $ids
-            RETURN a.key AS source,
-                   b.key AS target,
+            MATCH (a:Entity {workspace: $ws})-[r:RELATES_TO {workspace: $ws}]->(b:Entity {workspace: $ws})
+            WHERE a.local_key IN $ids AND b.local_key IN $ids
+            RETURN a.local_key AS source,
+                   b.local_key AS target,
                    r.kind AS kind,
                    coalesce(head(collect(r.display_label)), r.kind) AS label,
                    collect(DISTINCT r.chunk_id) AS source_ids
@@ -115,10 +115,10 @@ def build_graph(
 def edit_entity(edit: EntityEdit):
     try:
         rows = run_query("""
-            MATCH (e:Entity {key: $id})
+            MATCH (e:Entity {workspace: $ws, local_key: $id})
             SET e.display_name = $label,
                 e.display_type = $type
-            RETURN e.key AS id
+            RETURN e.local_key AS id
         """, edit.model_dump())
 
     except Exception:
@@ -134,9 +134,9 @@ def edit_entity(edit: EntityEdit):
 def edit_relationship(edit: RelationshipEdit):
     try:
         rows = run_query("""
-            MATCH (a:Entity {key: $source})
-                -[r:RELATES_TO {kind: $kind}]->
-                (b:Entity {key: $target})
+            MATCH (a:Entity {workspace: $ws, local_key: $source})
+                -[r:RELATES_TO {workspace: $ws, kind: $kind}]->
+                (b:Entity {workspace: $ws, local_key: $target})
             SET r.display_label = $label
             RETURN count(r) AS updated
         """, edit.model_dump())

@@ -83,22 +83,24 @@ def retrieve(question, limit=5):
 
     try:
         graph_rows = run_query("""
-            MATCH (e:Entity)
+            MATCH (e:Entity {workspace: $ws})
 
             WHERE any(term IN $terms
                 WHERE toLower(e.name) CONTAINS term)
 
                 OR EXISTS {
-                    MATCH (e)-[:SUPPORTED_BY]->(seed:SourceChunk)
-                    WHERE seed.id IN $seeds
+                    MATCH (e)-[:SUPPORTED_BY]->(seed:SourceChunk {workspace: $ws})
+                    WHERE seed.chunk_id IN $seeds
                 }
 
             WITH e LIMIT 20
 
-            MATCH p = (e)-[:RELATES_TO*0..2]-(n:Entity)
-            MATCH (n)-[:SUPPORTED_BY]->(s:SourceChunk)
+            MATCH p = (e)-[:RELATES_TO*0..2]-(n:Entity {workspace: $ws})
+            WHERE all(node IN nodes(p) WHERE node.workspace = $ws)
+              AND all(rel IN relationships(p) WHERE rel.workspace = $ws)
+            MATCH (n)-[:SUPPORTED_BY]->(s:SourceChunk {workspace: $ws})
 
-            RETURN s.id AS chunk_id,
+            RETURN s.chunk_id AS chunk_id,
                    min(length(p)) AS distance
 
             ORDER BY distance, chunk_id
@@ -153,7 +155,7 @@ def retrieve(question, limit=5):
     if graph_available and sources:
         try:
             facts = run_query("""
-                MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
+                MATCH (a:Entity {workspace: $ws})-[r:RELATES_TO {workspace: $ws}]->(b:Entity {workspace: $ws})
                 WHERE r.chunk_id IN $ids
 
                 RETURN a.name AS source,

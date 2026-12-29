@@ -1,4 +1,4 @@
-﻿# IRIS — Research Intelligence
+# IRIS — Research Intelligence
 
 IRIS is a knowledge graph-powered AI research application
 that transforms documents into connected knowledge and

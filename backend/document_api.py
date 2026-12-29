@@ -44,6 +44,8 @@ def upload_document(file: UploadFile = File(...)):
             len(data),
             sections
         )
+    except ValueError:
+        raise HTTPException(413, "Workspace document or chunk limit reached")
     except Error:
         raise HTTPException(503, "Document storage unavailable")
 
