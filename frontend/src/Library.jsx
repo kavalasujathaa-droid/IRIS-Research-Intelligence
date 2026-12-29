@@ -9,14 +9,79 @@ export default function Library({connected,onConnect,requestedDocument}){
   const [busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [offsets,setOffsets]=useState({}),[pending,setPending]=useState({});
   const previewGeneration=useRef(0);
+  const operationGeneration = useRef(0);
+  useEffect(() => {
+      return () => { operationGeneration.current++; };
+  }, [connected]);
+
   const choose=(items,id)=>items.find(d=>String(d.id)===String(id))?.id??items[0]?.id??null;
   useEffect(()=>{let active=true;setDocs([]);setSelected(null);setDetail(null);setError('');setNotice('');setOffsets({});setPending({});if(!connected){setLoading(false);return;}setLoading(true);api.documents().then(asList).then(items=>{if(active){setDocs(items);setSelected(choose(items,requestedDocument));}}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[connected,requestedDocument]);
   useEffect(()=>{const generation=++previewGeneration.current;setDetail(null);setPreviewLoading(false);if(!connected||selected==null)return;setPreviewLoading(true);api.getDocument(selected).then(d=>{if(generation===previewGeneration.current)setDetail(d);}).catch(e=>{if(generation===previewGeneration.current)setError(e.message);}).finally(()=>{if(generation===previewGeneration.current)setPreviewLoading(false);});return()=>{previewGeneration.current++;};},[connected,selected]);
   async function refresh(preferred){const items=asList(await api.documents());setDocs(items);setSelected(choose(items,preferred));}
   async function action(name,fn){if(busy)return;setBusy(name);setNotice('');setError('');try{await fn();}catch(e){setError(e.message);}finally{setBusy('');}}
   function upload(e){const file=e.target.files?.[0];e.target.value='';if(!file)return;if(!/\.(txt|pdf|docx)$/i.test(file.name)){setError('Choose a TXT, PDF or DOCX file.');return;}action('upload',async()=>{const r=await api.uploadDocument(file);await refresh(r.id);setNotice('Document uploaded. Build its graph and index it to begin research.');});}
-  function build(){if(!detail||detail.id!==selected)return;const id=detail.id,offset=offsets[id]||0;action('graph',async()=>{const result=await api.buildGraph(id,offset);const progress=graphProgress(result,offset);setOffsets(p=>({...p,[id]:progress.next}));setNotice(progress.complete?'Knowledge graph saved.':'Graph batch saved. Continue to process remaining chunks.');await refresh(id);});}
-  function index(){if(!detail||detail.id!==selected)return;const id=detail.id;action('index',async()=>{const result=await api.indexDocument(id);setPending(p=>({...p,[id]:!result.complete}));setNotice(result.complete?'Document indexing completed.':(result.remaining??'Additional')+' chunks remaining. Continue indexing.');await refresh(id);});}
+  function build() {
+    if (!detail || detail.id !== selected) return;
+    const id = detail.id;
+    const generation = operationGeneration.current;
+    let offset = offsets[id] || 0;
+
+    action('graph', async () => {
+      setNotice('Building knowledge graph...');
+      while (generation === operationGeneration.current) {
+        const result = await api.buildGraph(id, offset);
+        if (generation !== operationGeneration.current) return;
+        const progress = graphProgress(result, offset);
+        setOffsets(p => ({...p, [id]: progress.next}));
+
+        if (progress.complete) {
+          setNotice('Knowledge graph completed.');
+          await refresh(id);
+          return;
+        }
+
+        offset = progress.next;
+        setNotice(`${offset}/${result.total_chunks} chunks processed.`);
+      }
+    });
+  }
+  function index() {
+    if (!detail || detail.id !== selected) return;
+    const id = detail.id;
+    const generation = operationGeneration.current;
+    const total = detail.chunks?.length || 0;
+
+    action('index', async () => {
+      let previous = Infinity;
+      setNotice('Indexing document...');
+
+      while (generation === operationGeneration.current) {
+        const result = await api.indexDocument(id);
+        if (generation !== operationGeneration.current) return;
+
+        const remaining = Number(result.remaining);
+
+        if (!Number.isInteger(remaining) || remaining < 0) {
+          throw new Error('Invalid indexing result.');
+        }
+
+        setPending(p => ({...p, [id]: !result.complete}));
+
+        if (result.complete && remaining === 0) {
+          setNotice('Document indexing completed.');
+          await refresh(id);
+          return;
+        }
+
+        if (remaining >= previous || Number(result.indexed) <= 0) {
+          throw new Error('Indexing stopped without progress.');
+        }
+
+        previous = remaining;
+        setNotice(`${total - remaining}/${total} chunks indexed.`);
+      }
+    });
+  }
   function remove(){if(!detail||detail.id!==selected||!window.confirm('Delete "'+detail.filename+'" and its associated graph data?'))return;const id=detail.id;action('delete',async()=>{const result=await api.deleteDocument(id);setDetail(null);setSelected(null);setOffsets(p=>({...p,[id]:0}));setPending(p=>({...p,[id]:false}));await refresh(null);setNotice(result?.graph_cleanup==='completed'?'Document and graph data deleted.':'Document deleted.');});}
   const subset=docs.filter(d=>String(d.filename).toLowerCase().includes(search.toLowerCase()));
   return <section>
