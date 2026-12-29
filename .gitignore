@@ -1,0 +1,27 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# API keys
+.env
+.env.*
+!.env.example
+
+# Database and private data
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend
+node_modules/
+dist/
+
+# Testing and logs
+.pytest_cache/
+.coverage
+*.log
+# Local backups and test previews
+frontend_backup_*/
+frontend/preview/
